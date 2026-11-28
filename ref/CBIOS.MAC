@@ -1,0 +1,1380 @@
+	.Z80
+; ***************************************************************
+; 			   BIOS 				
+; 		Versao para densidade dupla			
+;
+;		VERSAO FINAL EM : 85/10/29
+;		ACTUALIZACAO : 3/6/86
+;
+; BY : Antonio Nobrega
+;
+; Esta versao substitui a versao de 20/1/83. O novo
+; BIOS tem processamento de erro para recuperacao
+; de problemas de hardware.
+; Emendado a nao detecao de erro de read a segunda tentativa
+;
+; ***************************************************************
+;
+;
+;	CP/M REFERENCE CONSTANTS
+;
+;
+IMAG	EQU	100H		;offset para a REL -1 ou 0
+MSIZE	EQU	20		;Capacidade da memoria em K bytes
+BIAS	EQU     (MSIZE-20)*1024+IMAG	 ;Deslocamento em relacao aos
+CCP	EQU	BIAS		;20 K bytes
+BDOS	EQU	CCP+806H
+CBIOS	EQU	CCP+1600H
+;
+IOBYTE	EQU	0003H	;Estrutura do IOBYTE nao implementado
+CDISK	EQU	0004H	;Drive corrente
+NDRIVE	EQU	   4	;Numero de drives previsto
+NTENT	EQU	  10	;Numero de tentativas em caso de erro 
+			;no acesso a disco
+SECLOG  EQU	 128	;Sector logico
+SECFIS	EQU	 256	;Sector fisico
+SEC1	EQU	   0	;Sector fisico representado em 1 byte
+;
+;		Caracteres ASCII
+;
+LF	EQU	0AH	;Line feed
+CR	EQU	0DH	;Carriage return
+FFEED	EQU	0CH	;Form feed
+EOF	EQU	1AH	;End of file 
+ESCAPE	EQU	1BH
+;
+;		Protocolo comunicacoes CONIN CONOUT
+;
+ASTAT	EQU	0
+BSTAT	EQU	40H
+CSTAT	EQU	10H
+DSTAT	EQU	50H
+STMSK	EQU	DSTAT
+COM	EQU	2FH	;Endereco do porto de comnicacoes
+SERVICO	EQU	0FH
+MASK	EQU	5FH
+BYTEON	EQU	0AH
+STANDBY	EQU	05HŠWSTA	EQU	06H	;Flag indica conin esta espera caractere
+;
+; ***************************************************************
+; *			Descricao do  Hardware			*
+; ***************************************************************
+;
+;
+;	comunicacao serie
+;	=================
+;
+;	Chip WD 2123
+;	============
+;
+;	Enderecos:
+;
+CANALA	EQU	80H		;Endereco do porto A
+SIOASTS	EQU	CANALA + 1	;Endereco do registo de status
+SIOACMD	EQU	CANALA + 1	;Endereco do registo de comando
+SIOADAT	EQU	CANALA 		;Endereco do registo de data
+SIOABR	EQU	10H		;Endereco do registo de baud/rate
+;
+CANALB	EQU	40H		;Endereco do porto B
+SIOBSTS	EQU	CANALB+1	;Endereco do registo de status
+SIOBCMD	EQU	CANALB+1	;Endereco do registo de comando
+SIOBDAT	EQU	CANALB		;Endereco do registo de data
+SIOBBR	EQU	11H		;Endereco do registo de baud/rate
+;
+;	Comandos de programacao
+;
+ACOM	EQU	00000111B	;input e output enable
+;
+;	Flags do registo de status
+;
+RXRDY	EQU	00000001B	;Receiver READY
+ERR	EQU	01111000B	;Erro na recepcao ou na emissao
+SIOERR	EQU	37H		;Palavra de comando com reset flag
+SIOWORD	EQU	27H		;palavra de comando com RQT="0"
+RTS	EQU	20H
+SIOMASK	EQU	81H
+;
+;
+;	Controlador de disco
+;	====================
+;
+;	Chip	FD1770
+;	==============
+;
+;	Enderecos:
+;
+FDC	EQU	0C0H
+FDCSTS	EQU	FDC 		;Reg de stat
+FDCMD	EQU	FDC		;Reg de comando
+FDCTRK	EQU	FDC + 1		;Reg da pista
+FDCSEC	EQU	FDC + 2		;Reg de sector
+FDCDAT	EQU	FDC + 3		;Reg de dadosŠ;
+;	Comandos de programacao 
+;
+RSTCMD	EQU	05H	;Restore
+SEKCMD	EQU	15H	;Seek c/ verify
+STICMD	EQU	55H	;Step in
+STOCMD	EQU	75H	;Step out
+RDSCMD	EQU	80H	;Read sector
+RDMCMD	EQU	98H	;Read multiple sectors
+WRSCMD	EQU	0A0H	;Write sector c/ precompensacao
+RDACMD	EQU	0CCH	;Read address
+FRICMD	EQU	0D0H	;Force interrutp
+;
+;	Flags do status
+;
+BUSY	EQU	0	;Busy
+DLOST	EQU	2	;Data lost
+RFOUND	EQU	4	;Record not found
+WPROTE	EQU	6	;Write proctect
+;
+;	Outros registos
+;	===============
+;
+DRQ	EQU	02FH	;Registo de comunicacoes
+			;    bit 0-6  usados comunicacao em nibbles
+			;    bit 7   DRQ
+HRD	EQU	0E0H	;Registo de controle
+			;    bit 0 - drive sel 0
+			;    bit 1 - drive sel 1
+			;    bit 2 - drive sel 2
+			;    bit 3 - drive sel 3
+			;    bit 4 - side select
+			;    bit 5 - /DDEN ( densidade)
+			;    bit 6 - /BOOT
+			;    bit 7 - IN USE
+;
+;	Programacao
+;
+DENSID	EQU	01011111B	;Programacao do porto de controle
+INTPRG	EQU	11011111B
+MSKDRV	EQU	00001111B	;Mascara para os drives
+LUZ	EQU	   7		;Acende luz no drive seleccionado 
+;
+;
+; ***************************************************************
+; *		        Tabela de JUMPs do BIOS			*
+; ***************************************************************
+;
+	JP	BOOT
+	JP	WBOOT
+	JP	CONST
+	JP	CONIN
+	JP	CONOUT
+	JP	IMPRŠ	JP	PUNCH
+	JP	READER
+	JP	HOME
+	JP	SELDSK
+	JP	SELTRK
+	JP	SETSEC
+	JP	SETDMA
+	JP	READ
+	JP	WRITE
+	JP	IMPRST
+	JP	SECTRAN
+;
+;
+; LOGO inicial da versao do bios
+;
+SIGNON::	DB	ESCAPE
+	DEFM	"H"
+	DB	ESCAPE
+	DEFM	"J"
+	DEFM	"CP/M Version 2.2"
+	DB	CR,LF
+	DEFM	"Copyright by DIGITAL RESEARCH, Inc."
+	DB	CR,LF,LF
+	DEFM	"Cbios Version A1.1 Copyright by TMX PORTUGAL"
+	DB	CR,LF,LF
+	DEFM	"3, June 1986"
+	DB	CR,LF,LF
+	DEFM	"$"
+;
+;
+; ***************************************************************
+; *		        Subrotinas do BIOS			*
+; ***************************************************************
+;
+;
+;	*************************************************
+;	*		      BOOT			*
+;	*************************************************
+;
+		;Procedimento a ser executado depois do LOADER
+		;em que inicializa o IOBYTE o disco corrente a
+		;zero, e afixa a mensagem inicial. Por fim ini-
+		;cializa a page 0 do CP/M com os valores conve-
+		;nientes passando em seguida o comando ao CCP.
+		;			
+BOOT::	XOR	A
+	LD	(IOBYTE),A	;Reset IOBYTE 
+	LD      (CDISK),A   	;Inicializa o drive selecionado
+	LD	(UNIT),A
+	CALL	INIT
+	CALL	INITRS	;inicializa canais rs_232
+	LD	HL,SIGNON
+	CALL	PMSG		;Imprimir a mensagem inicial
+	JP	GOCPM
+;Š;
+;	*************************************************
+;	*		      WBOOT			*
+;	*************************************************
+;
+		;Inicializa o hardware, carrega o CCP e o BDOS
+		;e inicialza a pagina 0 do CP/M passando em se-
+		;guida o comando ao CCP.
+;
+WBOOT::	LD	SP,STACK
+	DI
+	CALL 	INIT
+	XOR	A
+	CALL	LIGHT
+	LD	HL,CCP          ;Endereco de base do CP/M
+	LD	C,FDCDAT
+	LD	B,0
+	LD	D,1
+WBLOP::	LD	A,D
+	CALL	RDLOOP
+	JR	NZ,WBOOT
+	LD	A,10H
+	INC	D
+	CP	D
+	JR	NZ,WBLOP
+	CALL	STEPIN		;pista 1
+	XOR	A
+	CALL	RDLOOP	;Sector 0 pista 1
+	CALL	LIGHTOF
+GOCPM::	LD	A,0C3H
+	LD	(00H),A
+	LD	HL,CBIOS+3
+	LD	(01H),HL
+	LD	(05H),A
+	LD	HL,BDOS	
+	LD	(06H),HL
+	XOR	A
+	LD	(BLREAD),A	;Nada no BUFFER de blocagem
+	LD	(BLALT),A
+	LD	BC,0080H
+	CALL	SETDMA
+	LD	A,(CDISK)
+	LD	C,A
+	JP	CCP
+;;
+;
+; ***************************************************************
+; *		Subrotinas de I/O de caracteres 		*
+; ***************************************************************
+;
+;
+;	*************************************************
+;	*		      CONST			*
+;	*************************************************
+;Š;
+			;Indica o status da consola
+			;   .parametros de saida
+			;	reg. A - FF se existe caracter
+			;	       - 00 se nao existe caractere
+			;   .altera o resgisto A
+CONST::	IN	A,(COM)
+	AND	MASK
+	CP	04
+	JR	Z,CONSON
+	XOR	A
+	RET
+CONSON::	LD	A,0FFH
+	RET
+;
+;
+;	*************************************************
+;	*		      CONIN			*
+;	*************************************************
+;
+;
+CONIN::	LD	(SVSTK),SP
+	LD	SP,STACK
+	CALL	RXBYTE	;Recebe byte do terminal
+	LD	C,A
+	LD	SP,(SVSTK)
+	RET
+;
+;
+;	*************************************************
+;	*		      CONOUT			*
+;	*************************************************
+;
+;
+CONOUT::	LD	(SVSTK),SP
+	LD	SP,STACK
+	LD	A,C
+	CALL	TXBYTE	;Transmite byte
+	LD	SP,(SVSTK)
+	RET
+;
+;
+;	*************************************************
+;	*		      IMPR  			*
+;	*************************************************
+;
+;
+IMPR::	LD	(SVSTK),SP
+	LD	SP,STACK
+	CALL	PRINTER
+	LD	SP,(SVSTK)
+	RET
+;
+;
+;	*************************************************Š;	*		      IMPRST			*
+;	*************************************************
+;
+;
+IMPRST::	LD	(SVSTK),SP
+	LD	SP,STACK
+	CALL	PRINSTS
+	LD	SP,(SVSTK)
+	RET
+;
+;
+;	*************************************************
+;	*		      READER			*
+;	*************************************************
+;
+;
+READER::	LD	(SVSTK),SP
+	LD	SP,STACK
+	CALL	RDR
+	LD	SP,(SVSTK)
+	RET
+;
+;
+;	*************************************************
+;	*		      PUNCH			*
+;	*************************************************
+;
+;
+PUNCH::	LD	(SVSTK),SP
+	LD	SP,STACK
+	CALL	PUN
+	LD	SP,(SVSTK)
+	RET
+;
+;
+; ***************************************************************
+; *		Subrotinas de I/O de disco 			*
+; ***************************************************************
+;
+;
+;	*************************************************
+;	*		      SECTRAN			*
+;	*************************************************
+;
+;
+SECTRAN::	LD	A,C		;Determina se sao os 128 bytes menos 
+	AND	01H		;significativos ou os mais do sector 
+	LD	(HIGH1),A	;a ler
+	LD	A,C
+	RRA
+	LD	C,A	;Determina o sector logico de 256 bytes
+			;a ser lido
+	EX	DE,HL
+	ADD	HL,BC
+	LD	L,(HL)Š	LD	H,0
+	RET
+;
+;
+;	*************************************************
+;	*		      SELTRK  			*
+;	*************************************************
+;
+;
+SELTRK::	LD	A,C
+	LD	(TRACK),A
+	RET
+;
+;
+;
+;	*************************************************
+;	*		      SETSEC  			*
+;	*************************************************
+;
+;
+SETSEC::	LD	A,C
+	DEC	A
+	LD	(SECTOR),A
+	RET
+;
+;
+;	*************************************************
+;	*		      SETDMA  			*
+;	*************************************************
+;
+;
+SETDMA::	LD	(POINTR),BC
+	RET
+;
+;
+;	*************************************************
+;	*		      SELDSK  			*
+;	*************************************************
+;
+;
+SELDSK::	LD	HL,0
+	LD	A,C
+	CP	NDRIVE
+	RET	NC
+	LD	(UNITDR),A
+	LD	L,A
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	DE,DPHTAB
+	ADD	HL,DE
+	RET
+;
+;Š;	*************************************************
+;	*		      HOME    			*
+;	*************************************************
+;
+;
+HOME::	LD	A,(UNITDR)
+	LD	C,A
+	CALL	LIGHT
+	LD	A,RSTCMD
+	OUT	(FDCMD),A
+	CALL	TEMP
+HOMLP::	IN	A,(FDCSTS)
+	BIT	BUSY,A
+	JR	NZ,HOMLP
+	CALL	LIGHTOF
+	XOR	A
+	RET
+;
+;
+;	*************************************************
+;	*		      READ    			*
+;	*************************************************
+;
+;
+READ::	LD	(SVSTK),SP
+	LD	SP,STACK
+	CALL	SAVJMP	;guarda salto de int e coloca novo jmp
+	LD	A,(BLREAD) 	;Testar se o BUFFER ja foi
+	AND	A	;lido alguma vez
+	JR	Z,RDCONT
+	CALL	IGUAL	;Testa se os sectores no BUFFER
+			;e para ser lido sao iguais
+			;se SIM
+			;	entao A = 0
+			;	senao A = FF
+	AND	A
+	JR	Z,REXISTE
+	LD	A,(BLALT)	;Testa se o sector no BUFFER
+			;foi alterado
+			;se SIM 
+			; 	entao "blalt" = FF
+			; 	senao "blalt" = 0
+	AND	A
+	JR	Z,RDCONT
+	CALL	WR256
+	AND	A
+	JR	NZ,RDFIM
+RDCONT::	LD	HL,BLDRIV
+	LD	A,(UNITDR)
+	LD	(HL),A		;Bldriv <-- UNITdr
+	INC	HL
+	LD	A,(TRACK)
+	LD	(HL),A		;Blpist <-- track
+	INC	HL
+	LD	A,(SECTOR)Š	LD	(HL),A		;Blsect <-- sector
+	INC	HL
+	XOR	A
+	LD	(HL),A		;Blalt <-- 0 (* nao alterado *)
+	DEC	A
+	LD	(BLREAD),A
+	CALL	RD256 
+	AND	A
+	JR	NZ,RDFIM	;Erro
+	LD	(BLALT),A
+REXISTE::	CALL	RTRANSF
+	XOR	A
+RDFIM::	LD	(ERRORD),A	;flag de erro de leitura
+	CALL	PUTJMP	;repoi salto
+	LD	SP,(SVSTK)
+	RET
+;
+;
+;	*************************************************
+;	*		      WRITE   			*
+;	*************************************************
+;
+;
+WRITE::	LD	(SVSTK),SP
+	LD	SP,STACK
+	CALL	SAVJMP	;guarda 38h
+	PUSH	BC	;Salvar se e acesso a directoria
+			;se e o primeiro ou se e um acesso 
+			;normal
+	LD	A,(BLREAD) 	;Testa se o BUFFER ja foi
+	AND	A		;lido alguma vez
+	JR	Z,WRCONT
+	CALL	IGUAL	;Testa se os sectores no BUFFER
+			;e para ser lido sao iguais
+			;se SIM
+			;	entao A = 0
+			;	senao A = FF
+	AND	A
+	JR	Z,WEXISTE
+	LD	A,(BLALT)	;Testa se o sector no BUFFER
+				;foi alterado se SIM
+				; 	entao "blalt" = FF
+				; 	senao "blalt" = 0
+	AND	A
+	JR	Z,WRCONT
+	CALL	WR256
+	AND	A
+	JR	NZ,WRPFIM
+WRCONT::	LD	HL,BLDRIV
+	LD	A,(UNITDR)
+	LD	(HL),A		;Bldriv <-- UNITdr
+	INC	HL
+	LD	A,(TRACK)
+	LD	(HL),A		;Blpist <-- track
+	INC	HL
+	LD	A,(SECTOR)Š	LD	(HL),A		;Blsect <-- sector
+	INC	HL
+	XOR	A
+	LD	(HL),A		;Blalt <-- 0 (* nao alterado *)
+	DEC	A
+	LD	(BLREAD),A
+	CALL	RD256
+	AND	A
+	JR	NZ,WRPFIM	;Erro
+WEXISTE::	CALL	WTRANSF
+	POP	BC
+	LD	A,C
+	CP	1
+	JR	NZ,WRNDIR
+	CALL	WR256
+	AND	A
+	JR 	NZ,WRFIM
+	LD	(BLREAD),A
+WRNDIR::	XOR	A
+	JR	WRFIM
+WRPFIM::	POP 	BC
+WRFIM::	CALL	PUTJMP
+	LD	SP,(SVSTK)
+	RET
+;
+;
+;	*************************************************
+;	*		      OUTRAS  			*
+;	*************************************************
+;
+;
+	;	*** init ***
+	;
+	;Inicializa todo o hardware
+	; 	.controlador de disco
+;
+;
+INIT::	LD	A,INTPRG 
+	OUT	(HRD),A
+	LD	B,NDRIVE
+	LD	A,0FEH
+INTLP::	OUT	(HRD),A
+	RLC	A
+	DJNZ	INTLP
+	LD	A,DENSID
+	OUT	(HRD),A
+	AND	0FEH
+	OUT	(HRD),A
+	LD	(IMAGSEL),A
+	LD	A,RSTCMD
+	OUT	(FDCMD),A
+	CALL	TEMP
+INITLP::	IN	A,(FDCSTS)
+	BIT	BUSY,A
+	JR	NZ,INITLPŠ	XOR	A
+	LD	(BLREAD),A
+	LD	(BLALT),A
+	LD	(UNIT),A
+	DEC	A
+	LD	B,NDRIVE
+	LD	HL,DRVTBL
+INLP::	LD	(HL),A
+	INC	HL
+	DJNZ	INLP
+	CALL	LIGHTOF
+	RET
+;
+;
+	; 	*** RD256 ***
+	;
+	;Le 256 bytes para o BUFFER
+;
+;
+RD256::	LD	A,(BLDRIV)
+	LD	C,A
+	CALL	LIGHT
+	LD	A,NTENT
+	LD	(RETRY),A
+	CALL	PREPARA	;tenta dez vezes o seek
+	AND	A
+	JR	NZ,RDERR
+RTRY::	LD	HL,BLBUFF	;endereco buffer
+	CALL	RDDSK	;tenta leitura
+	AND	A
+	JR	Z,RFIM	;se o ok sai
+	LD	A,(RETRY)
+	DEC	A
+	LD	(RETRY),A
+	JR	NZ,RTRY
+RDERR::	LD	B,255
+RDOUT::	CALL	LIGHTOF
+	LD	A,B
+	RET
+RFIM::	LD	B,00
+	JR	RDOUT
+RDDSK::	IM	1
+	EI
+	LD	A,RDSCMD
+	OUT	(FDCMD),A
+RLP::	IN	A,(DRQ)
+	RLA
+	JR	NC,RLP
+	INI
+	JR	RLP
+;
+;
+	; 	*** WR256 ***
+;
+;ŠWR256::	LD	A,(BLDRIV)	;Acesso ao drive do buffer
+	LD	C,A
+	CALL	LIGHT
+	LD	A,NTENT
+	LD	(RETRY),A	;10 tentativas
+	CALL	PREPARA	;tenta escrita
+	AND	A	;erro?
+	JR	NZ,WRERR	;sim jump sai
+WRTRY::	LD	HL,BLBUFF
+	CALL	WRDSK	;tenta escrita
+	AND	A	;erro?
+	JR	Z,WFIM
+	BIT	6,A	;disco protegido?
+	CALL	NZ,DSKPRT	;sim logo para consola
+	CP	"R"	;retry?
+	JR	Z,WRTRY	;sim tenta nova escrita
+	LD	A,(RETRY)	;tenta dez vezes
+	DEC	A
+	LD	(RETRY),A
+	JR	NZ,WRTRY
+WRERR::	LD	B,255	;flag erro
+WROUT::	CALL	LIGHTOF	;desliga led
+	LD	A,B
+	RET
+WFIM::	LD	B,0	;flag write ok
+	JR	WROUT
+WRDSK::	EI
+	LD	C,FDCDAT	;endereco porto data
+	LD	A,WRSCMD
+	OUT	(FDCMD),A
+WRLP::	IN	A,(DRQ)
+	RLA
+	JR	NC,WRLP
+	OUTI
+	JR	WRLP
+;
+;
+	;	*** PRINTER ***
+	;
+	;Transmite byte recebido registo C
+	;para canal serie seleccionado
+	;
+PRINTER::	LD	A,SIOWORD
+	OUT	(SIOACMD),A
+	CALL	ERROA
+IMPHR::	IN	A,(SIOASTS)
+	BIT	7,A	;cts low ?
+	JR	Z,IMPHR	;nao espera
+	BIT	0,A	;registo de tx. esta ready?
+	JR	Z,IMPHR	;nao espera
+IMPTX::	LD	A,C
+	OUT	(SIOADAT),A
+	RET
+;
+;Š;
+;
+		;	*** PRINSTS ***
+		;
+		;Da o estado do periferico (rs232)
+		;associado com o canal seleccionado
+;
+;
+PRINSTS::	CALL	ERROA
+	IN	A,(SIOASTS)
+	BIT	7,A
+	JR	NZ,LPTON
+	XOR	A
+	RET
+LPTON::	LD	A,0FFH
+	RET
+;
+;
+;
+		;	*** PUN: ***
+		;
+		;Out do caractere pelo canal B
+		;
+PUN::	LD	A,SIOWORD
+	OUT	(SIOBCMD),A
+PUNCTS::	IN	A,(SIOBSTS)
+	AND	81H	;espera cts low e thr empty
+	CP	81H
+	JR	NZ,PUNCTS
+	LD	A,C
+	OUT	(SIOBDAT),A
+	RET
+;
+;
+;
+		;	*** RDR: ***
+		;
+		;Le caractere do canal B
+RDR::	LD	A,SIOWORD
+	OUT	(SIOBCMD),A	;forca CTS low
+RDRLP::	IN	A,(SIOBSTS)	;get status
+	AND	7FH	;limpa cts
+	CP	8	;testa erro
+	JR	NC,RDRERR
+	BIT	RXRDY,A	;byte ready?
+	JR	Z,RDRLP	;espera loop
+	IN	A,(SIOBDAT)	;le byte
+	LD	C,A
+	LD	A,ACOM	;forca CTS a high
+	OUT	(SIOBCMD),A
+	LD	A,C
+	RET
+RDRERR::	LD	A,37H
+	OUT	(SIOBCMD),A
+	JR	RDRLPŠ;
+;
+	; 	*** WTRANSF ***
+	;
+	;Transfer 128 bytes do endereco POINTR
+	;para o BUFFER	- high ou low.
+;
+;
+WTRANSF::	LD	HL,BLBUFF
+	LD	BC,SECLOG
+	LD	A,(HIGH1)
+	AND	A
+	JR	Z,WLOW
+	ADD	HL,BC
+WLOW::	EX	DE,HL
+	LD	HL,(POINTR)
+	LDIR
+	XOR	A
+	DEC	A
+	LD	(BLALT),A	;PROVISORIO
+	RET
+;
+;
+	; 	*** rtransf ***
+	;
+	;Transfer 128 bytes do BUFFER -high ou low-
+	; para o POINTR.
+;
+;
+RTRANSF::	LD	HL,BLBUFF
+	LD	BC,SECLOG
+	LD	A,(HIGH1)
+	AND	A
+	JR	Z,RLOW
+	ADD	HL,BC
+RLOW::	LD	DE,(POINTR)
+	LDIR
+	RET
+;
+;
+	; 	*** igual ***
+	;
+	;Testa se o sector que esta no BUFFER e
+	;igual ao que se quer ler ou escrever
+;
+;
+IGUAL::	PUSH	IX
+	LD	IX,BLDRIV
+	LD	A,(UNITDR)
+	CP	(IX+0)
+	JR	NZ,DIFER
+	LD	A,(TRACK)
+	CP	(IX+1)
+	JR	NZ,DIFER
+	LD	A,(SECTOR)Š	CP	(IX+2)
+	JR	NZ,DIFER
+	LD	A,(ERRORD)	;ve se houve erro no read anterior
+	AND	A
+	JR	NZ,DIFER
+	POP	IX
+	RET
+DIFER::	LD	A,0FFH
+	POP	IX
+	RET
+;
+;Entry: B=Sector Count, C=Starting Sector, HL=Start Address
+;Reads every other sector (1 sector interleve)
+			;
+			; 	*** RDLOOP ***
+;
+RDLOOP::	OUT	(FDCSEC),A
+	LD	A,RDSCMD
+	OUT	(FDCMD),A
+RLLP::	IN	A,(DRQ)
+	RLA
+	JR	NC,RLLP
+	INI
+	JR	NZ,RLLP
+RELLP::	IN	A,(FDCSTS)
+	BIT	BUSY,A
+	JR	NZ,RELLP
+	AND	1CH
+	RET
+;
+;
+;
+;
+	; 	*** point ***
+	;
+	;Devolve no reg HL o apontador do 
+	;descritor do drive especificado 
+	;no reg. A
+;
+;
+POINT::	LD	HL,DRVTBL
+	AND	A
+PNT1::	RET	Z
+	INC	HL
+	DEC	A
+	JR	PNT1
+;
+;
+	; 	*** setpin ***
+	;
+	;Faz avancar a cabeca do drive de uma 
+	;posicao
+;
+;
+STEPIN::	LD	A,STICMD
+	OUT	(FDCMD),A
+	CALL	TEMPŠSETPLP::	IN	A,(FDCSTS)
+	BIT	BUSY,A
+	JR	NZ,SETPLP
+	RET
+;
+;
+	; 	*** light ***
+	;
+	;Seleciona o drive e acende a luz
+	;do mesmo.
+;
+;
+LIGHT::	LD	C,A
+	LD	(TUNIT),A
+	LD	A,(IMAGSEL)
+	RES	LUZ,A
+	OR	MSKDRV
+	LD	(IMAGSEL),A
+	OUT	(HRD),A
+	LD	A,(UNIT)
+	CALL	POINT
+	IN	A,(FDCTRK)
+	LD	(HL),A
+	LD	B,0FEH
+LIGCNT::	DEC 	C
+	JP	M,LIGEND
+	RLC	B
+	JR	LIGCNT
+LIGEND::	LD	A,(IMAGSEL)
+	AND	B
+	OUT	(HRD),A
+	LD	(IMAGSEL),A
+	LD	A,(TUNIT)
+	LD	(UNIT),A
+	CALL	POINT
+	LD	A,(HL)
+	CP	0FFH
+	JR 	NZ,LIGNRST
+	LD	A,RSTCMD
+	OUT	(FDCMD),A
+	CALL	TEMP
+LIGLP::	IN	A,(FDCSTS)
+	BIT	BUSY,A
+	JR	NZ,LIGLP
+	XOR	A
+LIGNRST::	OUT	(FDCTRK),A
+	RET
+;
+;
+	;
+	;	*** Inirs ***
+	;
+	;Inicializa os canais com os parametros
+	;dados pela tabela SIOTAB
+	;ŠINITRS::	LD	HL,SIOTAB	;Inicializa HL com ADD tabela
+	CALL	PUTMOD	;Constroi a palavra de modo
+	OUT	(SIOACMD),A
+	LD	A,ACOM
+	OUT	(SIOACMD),A	;Palavra de comando
+	LD	A,(HL)
+	OUT	(SIOABR),A	;Baud rate
+	;
+	;Canal A programada
+	;
+	INC	HL	;Inicializa hl com parametros canal B
+	CALL	PUTMOD
+	OUT	(SIOBCMD),A
+	LD	A,ACOM
+	OUT	(SIOBCMD),A
+	LD	A,(HL)
+	OUT	(SIOBBR),A
+	RET
+;
+;
+	;
+	;	*** Putmod ***
+	;
+	;Forma a palavra de modo
+	;
+PUTMOD::	LD	A,(HL)	;Baud rate factor
+	INC	HL
+	ADD	A,(HL)	;Bits/char
+	INC	HL
+	ADD	A,(HL)	;Parity enable
+	INC	HL
+	ADD	A,(HL)	;Parity select
+	INC	HL
+	ADD	A,(HL)	;Stop bits
+	INC	HL	;Endereca baud rate
+	RET
+;
+;
+;
+	; 	*** lightoff ***
+	;
+	;A apaga a luz do drive selecionado
+;
+;
+LIGHTOF::	LD	A,(IMAGSEL)
+	SET	LUZ,A
+	LD	(IMAGSEL),A
+	OR	MSKDRV
+	OUT	(HRD),A
+	LD	A,(IMAGSEL)
+	OUT	(HRD),A
+	RES	LUZ,A
+	LD	(IMAGSEL),A
+	RET
+;Š;
+;
+;
+	;	***TXBYTE***
+	;Transmite um byte para a consola
+;
+;
+TXBYTE::	PUSH	DE
+	PUSH	BC
+	LD	(CHATMP),A	;Guarda caractere temporario
+	LD	B,A	;Caractere em A
+TX0::	CALL	TXBY
+	JR	Z,TXOUT
+TX1::	IN	A,(COM)
+	AND	5FH
+	CP	07
+	JR	NZ,TX1
+	LD	A,(CHATMP)
+	LD	B,A
+	JR	TX0
+TXOUT::	XOR	A
+	POP	DE
+	POP	BC
+	RET
+;
+;
+TXBY::	LD	A,B
+	AND	0FH
+	LD	E,A	;E Fica com 1.o nibble
+	LD	A,B
+	AND	0F0H
+	RRCA
+	RRCA
+	RRCA
+	RRCA
+	LD	D,A	;D Fica com 2.o nibble
+READY::	LD	A,BYTEON
+	OUT	(COM),A
+	IN	A,(COM)
+	AND	MASK	;Deixa passar bits 6,4,3,2,1,0
+	CP	SERVICO
+	JR	NZ,READY
+	LD	A,E
+	OR	CSTAT
+	OUT	(COM),A	;Tx. 1.o nibble e bit 4 a "1"
+	LD	B,A
+	LD	C,0
+TXTW1::	IN	A,(COM)	;Espera eco
+	DEC	C
+	JR	Z,TXERR
+	AND	MASK	;Limpa bits 7 e 5
+	CP	B
+	JR	NZ,TXTW1	;eco diferente espera
+	LD	A,D
+	OR	BSTAT	;Set flagŠ	OUT	(COM),A	;TX 2.o nibble e bit 6 a "1"
+	LD	B,A
+	LD	C,0
+TXTW2::	IN	A,(COM)	;Espera eco
+	DEC	C
+	JR	Z,TXERR
+	AND	MASK
+	CP	B
+	JR	NZ,TXTW2
+	LD	A,STMSK	;Envia fim de caractere
+	OUT	(COM),A
+	XOR	A
+	RET
+TXERR::	LD	A,07H
+	OUT	(COM),A
+	AND	A	;SET FLAG ERRO
+	RET
+;
+;
+	;	***RXBYTE***
+	;Recebe um byte
+	;
+;
+;
+RXBYTE::	PUSH	BC
+	PUSH	DE
+RX0::	CALL	RXBY
+	JR	Z,RXOUT	;Byte ok sai
+RX1::	IN	A,(COM)
+	AND	5FH
+	CP	7
+	JR	Z,RX1
+	JR	RX0
+RXOUT::	LD	A,B	;COLOCA CARACTERE EM A
+	POP	DE
+	POP	BC
+	RET
+;
+;
+;
+RXBY::	LD	A,WSTA	;Flag estou espera byte
+	OUT	(COM),A
+RXTW0::	IN	A,(COM)
+	AND	MASK
+	CP	STANDBY
+	JR	NZ,RXBY
+	LD	A,0FH
+	OUT	(COM),A	;Transmite flag ready
+	LD	C,0
+RXTW1::	IN	A,(COM)
+	DEC	C
+	JR	Z,RXERR
+	LD	E,A
+	AND	STMSK
+	CP	CSTATŠ	JR	NZ,RXTW1
+	LD	A,E
+	OUT	(COM),A	;Transmite eco
+	AND	0FH
+	LD	E,A	;Guarda 1.o nibble
+	LD	C,0
+RXTW2::	IN	A,(COM)
+	DEC	C
+	JR	Z,RXERR
+	BIT	6,A	;Testa se e 2.o nibble
+	JR	Z,RXTW2
+	OUT	(COM),A	;Transmite eco
+	AND	0FH
+	RLCA
+	RLCA
+	RLCA
+	RLCA
+	OR	E
+	AND	7FH
+	LD	B,A	;Guarda caractere
+RXTW3::	IN	A,(COM)
+	AND	5FH
+	CP	7
+	JR	Z,RXERR
+	CP	STMSK
+	JR	NZ,RXTW3
+	LD	A,STMSK	;fora de servico
+	OUT	(COM),A
+	XOR	A
+	RET
+RXERR::	LD	A,07H
+	OUT	(COM),A
+	AND	A
+	RET
+	; 	*** temp ***
+	;
+	;Temporizador de 50 uS
+;
+;
+TEMP::	PUSH	BC
+	LD	B,18
+	DJNZ	$
+	POP	BC
+	RET
+;
+;
+	; 	*** seek ***
+	;
+	;Posiciona a cabeca do drive selecionado na
+	;pista especificada na posicao de memoria
+	;"track".
+;
+;
+SEEK::	PUSH	BC
+	LD	A,NTENTŠ	LD	(TENTAT),A	;n.o de tentativas de seek
+	IN	A,(FDCTRK)
+	LD	B,A
+	LD	A,(BLPIST)
+	CP	B
+	JR	Z,SEKOK		;ja la estava !!
+SEEKLP::	LD	A,(BLPIST)
+	OUT	(FDCDAT),A
+	CALL	SEKINT	;tenta seek
+	AND	10111111B	;mascara bit write protected
+	AND	A	;erro?
+	JR	Z,SEKOK	;nao jump
+	CALL	HOME	;forca restor
+	LD	A,(TENTAT)	;n.o de tentativas
+	DEC	A
+	LD	(TENTAT),A
+	JR	NZ,SEEKLP	;ate dez tentativas
+	INC	A	;set erro seek
+	JR	SEKERR
+SEKOK::	XOR	A
+SEKERR::	POP	BC
+	RET
+SEKINT::	LD	A,SEKCMD
+	IM	1
+	EI
+	OUT	(FDCMD),A	;Comando de ir para a pista
+				;selecionada
+	JR	$	;espera saida interrupt
+;
+;
+	; 	*** prepara ***
+	;
+	;Prepara a leitura ou a escrita de
+	;um sector. Para isso actualiza o reg.
+	;e sector posiciona a cabeca na pista
+	;e prepara os registos
+;
+;
+PREPARA::	LD	A,(BLSECT)
+	OUT	(FDCSEC),A
+	LD	C,FDCDAT	;Endereco do reg. de dados
+	JP	SEEK		;Posiciona a cabeca
+;
+ERRDSK::	LD	HL,ABORT
+	CALL	PMSG
+ERRAGN::	CALL	RXBYTE
+	RES	5,A
+	PUSH	AF
+	CALL	TXBYTE
+	POP	AF
+	CP	"A"
+	JP	Z,WBOOT
+	CP	"I"
+	RET	Z
+	CP	"R"Š	JR	NZ,ERRAGN
+	RET
+;
+; DSKPRT : coloca msg erro diskette protegida
+;
+DSKPRT::	LD	HL,MSGPRO
+	CALL	PMSG
+	JR	ERRDSK
+;
+; TIMOUT : timeout do pun, e printer
+;
+;
+; SAVJMP : guarda salto do int e coloca novo salto
+;
+SAVJMP::	PUSH	AF
+	PUSH	BC
+	LD	HL,38H
+	LD	DE,BUFINT
+	LD	BC,0003
+	LDIR
+	DEC	HL
+	LD	DE,INTRPT
+	LD	A,D
+	LD	(HL),A
+	LD	A,E
+	DEC	HL
+	LD	(HL),A
+	DEC	HL
+	LD	(HL),0C3H	;jmp
+	POP	BC
+	POP	AF
+	RET
+;
+; PUTJMP : repoi salto 38h
+;
+PUTJMP::	PUSH	AF	;salva reg
+	LD	DE,38H
+	LD	HL,BUFINT
+	LD	BC,0003
+	LDIR
+	POP	AF
+	RET
+;
+; INTRPT : devolve subrotina status do disco
+;
+INTRPT::	POP	AF	;destroi ret
+	IN	A,(FDCSTS)	;le status
+	AND	5CH	;mascara bits erro
+	RET
+;
+;
+	; 	*** pmsg ***
+	;
+	;Imprime uma string que e apontada pelo
+	;par HL e termina em $.Š;
+;
+PMSG::	LD	A,(HL)
+	LD	C,A
+	CP	"$"
+	INC	HL
+	RET	Z
+	CALL	TXBYTE	;transmite log cpm
+	JR	PMSG
+ERROA::	IN	A,(SIOASTS)
+	AND	ERR
+	RET	Z
+	LD	A,37H
+	OUT	(SIOACMD),A
+	RET
+ERROB::	IN	A,(SIOBSTS)
+	AND	ERR
+	RET	Z
+	LD	A,37H
+	OUT	(SIOBCMD),A
+	RET
+;
+;
+; ***************************************************************
+; *	       Estruturas de dados, tabelas e mensagens		*
+; ***************************************************************
+;	*************************************************
+;	*		MENSAGENS			*
+;	*************************************************
+;
+;
+MSGPRO::	DB	ESCAPE,"Y",55,32
+	DB	LF,LF
+	DEFM	"Diskette hardware protected$"
+;
+ABORT::	DB	CR,LF
+	DEFM	"Abort, Ignore, Retry?$"
+;
+;	*************************************************
+;	*		    Tabelas  			*
+;	*************************************************
+;
+;
+;
+SECTB0::	DB	01,06,11,16,05,10,15,04
+	DB	09,14,03,08,13,02,07,12
+;
+;
+;	DISK PARAMETER BLOCK FOR STANDARD 3" FLOPPY
+;		Densidade dupla
+;
+DPBLK0::  DW	32
+	DB	3
+	DB	7
+	DB	0Š	DW	151
+	DW	63
+	DB	11110000B
+	DB	00000000B
+	DW	16
+	DW	2
+;
+;
+;	DISK PARAMETER HEADERS FOR A 4 DISK SYSTEM
+;
+DPHTAB::	DW	SECTB0,0000H	;DPH FOR UNIT 0
+	DW	0000H,0000H
+	DW	DIRBUF,DPBLK0
+	DW	CHK0,ALL0
+;
+	DW	SECTB0,0000H	;DPH FOR UNIT 1
+	DW	0000H,0000H
+	DW	DIRBUF,DPBLK0
+	DW	CHK1,ALL1
+;
+	DW	SECTB0,0000H	;DPH FOR UNIT 2
+	DW	0000H,0000H
+	DW	DIRBUF,DPBLK0
+	DW	CHK2,ALL2
+;
+	DW	SECTB0,0000H	;DPH FOR UNIT 3
+	DW	0000H,0000H
+	DW    DIRBUF,DPBLK0
+	DW	CHK3,ALL3
+;
+;
+;	*************************************************
+;	*	      Estruturas de dados		*
+;	*************************************************
+;
+;
+SIOTAB::	DB	02,0CH,00,00,80H,08	;Parametros canais RS-232
+		DB	02,0CH,00,00,80H,08
+BUFINT::	DS	3	;buffer que guarda 3 bytes 38h
+RETRY::	DS	1	;Numero de tentativas de leitura/escrita
+TENTAT::	DS	1	;n.o de tentativas de seek
+IMAGSEL:: DS	1	;Imagem do registo de controle
+HIGH1::	DS	1	;Determ. sector HIGH ou LOW
+DRVTBL:	DS	4	;Tabela com a imagem dos drives
+UNIT::	DS	1
+TUNIT::	DS	1
+UNITDR::	DS	1	;Drive selecionado
+TRACK::	DS	1	;Pista selecionada
+SECTOR::	DS	1	;Sector selecionado
+POINTR::	DS	2	;Endereco selecionado
+BLDRIV::	DS	1	;Estrutura de dados para a blocagem/
+BLPIST::	DS	1	;Desblocagem
+BLSECT::	DS	1
+BLREAD::	DS	1
+BLALT:: 	DS	1
+BLBUFF::	DS	SECFISŠ	DS	32	;Stack
+STACK::	DS	1
+SVSTK::	DS	2	;Variavel para armazenar o SP
+CHATMP::	DS	1
+;
+;
+;
+;	*************************************************
+;	* Estruturas de dados do BDOS definidas no BIOS	*
+;	*************************************************
+;
+;
+DIRBUF::	DS	128		;SCRATCH DIRECTORY BUFFER
+ALL0::	DS	32		;UNIT 0 ALLOCATION BUFFER
+CHK0::	DS	16		;UNIT 0 CHECK VECTOR
+ALL1::	DS	32		;UNIT 1 ALLOCATION VECTOR
+CHK1::	DS	16		;UNIT 1 CHECK VECTOR
+ALL2::	DS	32		;UNIT 2 ALLOCATION VECTOR
+CHK2::	DS	16		;UNIT 2 CHECK VECTOR
+ALL3::	DS	32		;UNIT 3 ALLOCATION VECTOR
+CHK3::	DS	16		;UNIT 3 CHECK VECTOR
+ERRORD::	DS	1	;FLAG DE READ READ ERRROR
+;
+	END
+
